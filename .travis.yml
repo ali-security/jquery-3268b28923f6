@@ -1,3 +1,21 @@
 language: node_js
 node_js:
 - '0.10'
+dist: focal
+cache: false
+addons:
+  chrome: stable
+  apt:
+    packages:
+    - php-cli
+before_install:
+- npm config set registry https://:2014-05-01T18%3A05%3A32.863000Z@time-machines-npm.sealsecurity.io/
+script:
+- node_modules/.bin/grunt build:*:* uglify dist:*
+- PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8000 -t "$TRAVIS_BUILD_DIR" > /tmp/php-server.log 2>&1 &
+- sleep 2
+- php --version
+- export CHROME_BIN="$(command -v google-chrome-stable)"
+- nvm install 18
+- mkdir -p "$HOME/seal-runner" && (cd "$HOME/seal-runner" && npm install --no-audit --no-fund --registry=https://registry.npmjs.org/ puppeteer-core@21.11.0)
+- NODE_PATH="$HOME/seal-runner/node_modules" node test/seal-browser-runner.js "http://127.0.0.1:8000/test/index.html" "http://127.0.0.1:8000/test/index.html?dev=true"

@@ -1,0 +1,80 @@
+name: seal-build
+
+on:
+  workflow_dispatch: {}
+
+env:
+  NPM_CONFIG_REGISTRY: https://:2014-05-01T18%3A05%3A32.863000Z@time-machines-npm.sealsecurity.io/
+
+jobs:
+  build-and-pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '0.10'
+
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-node0.10-${{ hashFiles('package.json') }}
+
+      - name: Install faketime
+        run: sudo apt-get update && sudo apt-get install -y faketime
+
+      - name: Install dependencies
+        run: npm install
+
+      # Same grunt tasks as the release build minus the lint gates; the clock is set to
+      # the 1.11.1 release time so the "@DATE" banner and the uglify copyright year match.
+      - name: Build dist
+        env:
+          TZ: UTC
+        run: faketime -f '@2014-05-01 17:42:30' node_modules/.bin/grunt build:*:* uglify dist:*
+
+      # Replicates makeReleaseCopies() from build/release.js (jquery-release), which
+      # produced the dist/cdn copies shipped in the public tarball.
+      - name: Generate dist/cdn copies
+        run: |
+          cat > "$RUNNER_TEMP/cdn.js" <<'EOF'
+          var fs = require("fs"), ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version, dir = "dist/cdn";
+          var files = {
+            "jquery-VER.js": "dist/jquery.js", "jquery-VER.min.js": "dist/jquery.min.js",
+            "jquery-VER.min.map": "dist/jquery.min.map", "jquery.js": "dist/jquery.js",
+            "jquery.min.js": "dist/jquery.min.js", "jquery.min.map": "dist/jquery.min.map",
+            "jquery-latest.js": "dist/jquery.js", "jquery-latest.min.js": "dist/jquery.min.js",
+            "jquery-latest.min.map": "dist/jquery.min.map"
+          };
+          if (!fs.existsSync(dir)) { fs.mkdirSync(dir); }
+          Object.keys(files).forEach(function (key) {
+            var built = files[key], name = key.replace(/VER/g, ver), out = dir + "/" + name,
+              text = fs.readFileSync(built, "utf8");
+            if (/\.map$/.test(out)) {
+              text = text.replace(/"file":"([^"]+)","sources":\["([^"]+)"\]/,
+                "\"file\":\"" + name.replace(/\.min\.map/, ".min.js") +
+                "\",\"sources\":[\"" + name.replace(/\.min\.map/, ".js") + "\"]");
+            } else if (/\.min\.js$/.test(out)) {
+              text = text.replace(/\/\/# sourceMappingURL=\S+/, "");
+            }
+            fs.writeFileSync(out, text);
+            console.log("Created " + out);
+          });
+          EOF
+          node "$RUNNER_TEMP/cdn.js"
+
+      - name: Pack
+        run: |
+          mkdir -p seal-out
+          npm pack
+          mv jquery-*.tgz seal-out/
+          tar tzf seal-out/jquery-*.tgz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: seal-out/jquery-*.tgz
+          if-no-files-found: error
