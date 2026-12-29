@@ -2436,3 +2436,90 @@ test( "Make sure jQuery.fn.remove can work on elements in documentFragment", 1, 
 
 	equal( fragment.childNodes.length, 0, "div element was removed from documentFragment" );
 });
+
+asyncTest( "Sanitized HTML doesn't get unsanitized (CVE-2020-11023)", 6, function() {
+	var container,
+		executed = {},
+		pending = 0;
+
+	Globals.register( "xss" );
+	window.xss = function( index ) {
+		executed[ index ] = true;
+	};
+
+	container = jQuery( "<div/>" ).appendTo( "#qunit-fixture" );
+
+	function check( index, method, htmlString ) {
+		var div = jQuery( "<div/>" ).appendTo( container );
+
+		pending++;
+
+		div[ method ]( htmlString );
+
+		setTimeout(function() {
+			ok( !executed[ index ], "Insecure code wasn't executed, " + method + "(): " + htmlString );
+			if ( !--pending ) {
+				start();
+			}
+		}, 1000 );
+	}
+
+	// Test cases from the security report (GHSA-jpcq-cgw6-v4j6)
+	check( 0, "html", "<option><style></option></select><img src=url404 onerror=xss(0)></style>" );
+	check( 1, "append", "<option><style></option></select><img src=url404 onerror=xss(1)></style>" );
+	check( 2, "prepend", "<option><style></option></select><img src=url404 onerror=xss(2)></style>" );
+	check( 3, "html", "<optgroup><style></optgroup></select><img src=url404 onerror=xss(3)></style>" );
+	check( 4, "append", "<optgroup><style></optgroup></select><img src=url404 onerror=xss(4)></style>" );
+	check( 5, "prepend", "<optgroup><style></optgroup></select><img src=url404 onerror=xss(5)></style>" );
+});
+
+test( "<option> and <optgroup> markup is not wrapped in a <select> (CVE-2020-11023)", function() {
+	var parsed,
+		div = document.createElement( "div" );
+
+	div.innerHTML = "<option></option>";
+	if ( !div.lastChild ) {
+		expect( 2 );
+
+		// Support: IE<=9
+		// The wrapper is still required for <option> elements to be created at all
+		parsed = jQuery.parseHTML( "<option>1</option>" );
+		equal( parsed.length, 1, "One element created" );
+		equal( parsed[ 0 ].nodeName.toLowerCase(), "option", "<option> created" );
+		return;
+	}
+
+	expect( 14 );
+
+	// The markup must be parsed the same way an HTML sanitizer parsed it (in a <div>)
+	jQuery.each( [
+		"<option><style></option></select><img title='escaped'></style>",
+		"<optgroup><style></optgroup></select><img title='escaped'></style>",
+		"<option>1</option><input>",
+		"<optgroup label='group'></optgroup><input>"
+	], function( i, markup ) {
+		div.innerHTML = markup;
+		equal( jQuery( "<div/>" ).append( jQuery.parseHTML( markup ) ).html(), div.innerHTML,
+			"Parsed the same as by a sanitizer: " + markup );
+	});
+
+	// Text inside <style> must stay text instead of escaping a <select> wrapper
+	parsed = jQuery.parseHTML( "<option><style></option></select><img title='escaped'></style>" );
+	equal( parsed.length, 1, "One element created" );
+	equal( parsed[ 0 ].nodeName.toLowerCase(), "option", "<option> created" );
+	equal( jQuery( parsed ).find( "img" ).length, 0, "No <img> element escaped the <style> element" );
+	ok( /<img/.test( jQuery( parsed ).find( "style" ).text() ), "<img> markup kept as <style> text" );
+
+	parsed = jQuery.parseHTML( "<optgroup><style></optgroup></select><img title='escaped'></style>" );
+	equal( parsed.length, 1, "One element created" );
+	equal( jQuery( parsed ).find( "img" ).length, 0, "No <img> element escaped the <style> element" );
+
+	// An <input> closes an open <select>, so a <select> wrapper changes what gets created
+	parsed = jQuery.parseHTML( "<option>1</option><input>" );
+	equal( parsed.length, 2, "<option> and <input> created" );
+	equal( parsed[ 1 ] && parsed[ 1 ].nodeName.toLowerCase(), "input", "<input> created" );
+
+	parsed = jQuery.parseHTML( "<optgroup label='group'></optgroup><input>" );
+	equal( parsed.length, 2, "<optgroup> and <input> created" );
+	equal( parsed[ 1 ] && parsed[ 1 ].nodeName.toLowerCase(), "input", "<input> created" );
+});
